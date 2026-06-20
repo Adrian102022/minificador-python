@@ -1,0 +1,1156 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<title>Minificador de Python</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root {
+    --bg: #0f0f17;
+    --panel: #181826;
+    --panel2: #1f1f30;
+    --border: #2c2c42;
+    --accent: #7c5cff;
+    --accent2: #38e6c5;
+    --text: #e8e8f5;
+    --text-dim: #9a9ab0;
+    --error: #ff5c7a;
+    --lineno-bg: #15151f;
+    --diff-add: rgba(56,230,197,0.15);
+    --diff-del: rgba(255,92,122,0.15);
+    --code-fs: 0.85rem;
+  }
+  [data-theme="light"] {
+    --bg: #f4f4fb;
+    --panel: #ffffff;
+    --panel2: #f0f0f7;
+    --border: #dcdce8;
+    --accent: #6a4cf0;
+    --accent2: #0fa98a;
+    --text: #1c1c2a;
+    --text-dim: #6b6b80;
+    --error: #d6244a;
+    --lineno-bg: #eaeaf2;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(circle at 20% 0%, color-mix(in srgb, var(--accent) 15%, var(--bg)) 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    padding: 24px;
+    transition: background 0.3s, color 0.3s;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    margin-bottom: 8px;
+    position: relative;
+  }
+  .header-text { text-align: center; }
+  header h1 {
+    margin: 0;
+    font-size: 2rem;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    letter-spacing: 0.5px;
+  }
+  header p { color: var(--text-dim); margin-top: 6px; font-size: 0.95rem; }
+  .header-controls { position: absolute; right: 0; top: 0; display: flex; gap: 8px; }
+  .icon-btn {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    width: 40px; height: 40px;
+    font-size: 1.1rem;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer;
+  }
+  #status { text-align: center; margin-bottom: 8px; font-size: 0.85rem; color: var(--accent2); min-height: 20px; }
+  #stats-bar { text-align: center; margin-bottom: 14px; font-size: 0.85rem; color: var(--text); min-height: 22px; font-weight: 600; }
+  #stats-bar .pct { color: var(--accent2); }
+  #stats-bar.empty { color: var(--text-dim); font-weight: 400; font-style: italic; }
+
+  .options-bar {
+    max-width: 1200px;
+    margin: 0 auto 14px;
+    display: flex;
+    justify-content: center;
+    gap: 22px;
+    flex-wrap: wrap;
+    font-size: 0.85rem;
+    color: var(--text-dim);
+  }
+  .options-bar label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .options-bar input[type=checkbox] { accent-color: var(--accent); cursor: pointer; }
+  .font-ctl { display: flex; align-items: center; gap: 6px; }
+  .font-ctl button {
+    width: 24px; height: 24px; padding: 0; border-radius: 6px;
+    background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+  }
+
+  .tabs {
+    max-width: 1200px;
+    margin: 0 auto 14px;
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .tab-btn {
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    border-radius: 8px;
+    padding: 8px 16px;
+    font-size: 0.82rem;
+    cursor: pointer;
+  }
+  .tab-btn.active { background: var(--accent); color: white; border-color: var(--accent); }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+    max-width: 1200px;
+    margin: 0 auto;
+  }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.18);
+    position: relative;
+  }
+  .panel.dragover { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+  .panel.fullscreen {
+    position: fixed; top: 16px; left: 16px; right: 16px; bottom: 16px;
+    z-index: 100; max-width: none;
+  }
+  .panel-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .panel-title span.label { font-weight: 600; font-size: 0.95rem; color: var(--text); }
+  .panel-title .right-meta { display: flex; align-items: center; gap: 10px; }
+  .panel-title span.count { font-size: 0.75rem; color: var(--text-dim); }
+  .mini-icon-btn {
+    background: transparent; border: 1px solid var(--border); color: var(--text-dim);
+    border-radius: 6px; width: 26px; height: 26px; font-size: 0.85rem; cursor: pointer;
+    display: flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .drop-hint {
+    position: absolute; inset: 16px; border: 2px dashed var(--accent);
+    border-radius: 10px; display: none; align-items: center; justify-content: center;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    color: var(--accent); font-weight: 600; pointer-events: none; z-index: 5;
+  }
+  .panel.dragover .drop-hint { display: flex; }
+
+  .code-box {
+    flex: 1;
+    display: flex;
+    height: 360px;
+    max-height: 360px;
+    background: var(--panel2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden; /* el scroll real ocurre dentro de .code-area-wrap */
+  }
+  .code-box:focus-within { border-color: var(--accent); }
+  .panel.fullscreen .code-box { height: 100%; max-height: none; flex: 1 1 auto; min-height: 0; }
+  .panel.fullscreen { display: flex; flex-direction: column; }
+  .panel.fullscreen .code-area-wrap { min-height: 0; }
+
+  .lineno-col {
+    flex-shrink: 0; background: var(--lineno-bg); color: var(--text-dim);
+    font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+    font-size: var(--code-fs); line-height: 1.5; padding: 14px 8px 14px 0;
+    text-align: right; user-select: none; white-space: pre;
+    overflow: hidden;
+    height: 100%;
+  }
+  .code-area-wrap {
+    position: relative;
+    flex: 1;
+    overflow: auto;     /* ÚNICO contenedor que hace scroll del código */
+    height: 100%;
+    min-width: 0;
+  }
+  textarea, pre.highlight-layer, pre.output, pre.diff-view {
+    width: 100%;
+    min-height: 100%;
+    box-sizing: border-box;
+    font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+    font-size: var(--code-fs); line-height: 1.5; padding: 14px; margin: 0;
+    border: none; white-space: pre;
+  }
+  textarea {
+    position: absolute;
+    top: 0; left: 0;
+    height: 100%;
+    background: transparent; color: transparent; caret-color: var(--text);
+    resize: none; outline: none; z-index: 2;
+    overflow: auto; /* permite que el textarea también pueda recibir scroll nativo si hace falta */
+  }
+  pre.highlight-layer {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%;
+    color: var(--text);
+    pointer-events: none;
+    z-index: 1;
+    will-change: transform;
+  }
+  pre.output, pre.diff-view {
+    color: var(--text);
+    position: absolute;
+    top: 0; left: 0;
+    min-height: 100%;
+    height: auto;
+  }
+  pre.output.empty { color: var(--text-dim); font-style: italic; }
+  .diff-line { display: block; padding: 0 4px; }
+  .diff-line.removed { background: var(--diff-del); text-decoration: line-through; opacity: 0.75; }
+  .diff-line.added { background: var(--diff-add); }
+
+  .tok-kw { color: #ff79c6; font-weight: 600; }
+  .tok-str { color: #38e6c5; }
+  .tok-num { color: #f0c674; }
+  .tok-com { color: #6b6b80; font-style: italic; }
+  .tok-builtin { color: #bd93f9; }
+  [data-theme="light"] .tok-kw { color: #c2188a; }
+  [data-theme="light"] .tok-str { color: #0fa98a; }
+  [data-theme="light"] .tok-num { color: #b8860b; }
+  [data-theme="light"] .tok-com { color: #8b8b9a; }
+  [data-theme="light"] .tok-builtin { color: #6a3fd6; }
+
+  .actions { display: flex; gap: 10px; justify-content: center; margin: 20px auto 8px; max-width: 1200px; flex-wrap: wrap; }
+  button, .btn-like {
+    border: none; border-radius: 10px; padding: 12px 22px; font-size: 0.9rem; font-weight: 600;
+    cursor: pointer; transition: transform 0.15s, box-shadow 0.15s, opacity 0.15s;
+  }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button:not(:disabled):hover, .btn-like:hover { transform: translateY(-2px); }
+  #btn-run { background: linear-gradient(90deg, var(--accent), #5a3fe0); color: white; box-shadow: 0 4px 18px rgba(124,92,255,0.4); }
+  #btn-copy, #btn-paste, #btn-validate { background: var(--panel2); color: var(--text); border: 1px solid var(--border); }
+  #btn-example { background: transparent; color: var(--accent2); border: 1px solid var(--accent2); }
+  #btn-clear { background: transparent; color: var(--text-dim); border: 1px solid var(--border); }
+  #btn-upload { background: var(--panel2); color: var(--text); border: 1px solid var(--border); display: inline-flex; align-items: center; }
+  #btn-download { background: linear-gradient(90deg, var(--accent2), #1fae93); color: #0a0a0a; }
+  .hint { text-align: center; color: var(--text-dim); font-size: 0.75rem; margin-bottom: 10px; }
+  kbd { background: var(--panel2); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; font-family: monospace; }
+
+  .error-box {
+    margin-top: 10px; background: rgba(255,92,122,0.1); border: 1px solid var(--error); color: var(--error);
+    border-radius: 8px; padding: 10px 14px; font-size: 0.85rem; font-family: monospace; white-space: pre-wrap; display: none;
+  }
+  .error-box.show { display: block; }
+  .success-box {
+    margin-top: 10px; background: rgba(56,230,197,0.12); border: 1px solid var(--accent2); color: var(--accent2);
+    border-radius: 8px; padding: 10px 14px; font-size: 0.85rem; display: none;
+  }
+  .success-box.show { display: block; }
+
+  /* Historial */
+  .history-panel {
+    max-width: 1200px; margin: 0 auto 18px; background: var(--panel); border: 1px solid var(--border);
+    border-radius: 14px; padding: 14px 16px;
+  }
+  .history-panel h3 { margin: 0 0 10px; font-size: 0.9rem; color: var(--text-dim); }
+  .history-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 8px 10px; border-radius: 8px; background: var(--panel2); margin-bottom: 6px; font-size: 0.8rem;
+  }
+  .history-item .meta { color: var(--text-dim); }
+  .history-item button {
+    padding: 5px 12px; font-size: 0.75rem; background: var(--accent); color: white; border-radius: 6px;
+  }
+  .history-empty { color: var(--text-dim); font-size: 0.82rem; font-style: italic; }
+
+  /* Multi-archivo */
+  .file-list { max-width: 1200px; margin: 0 auto 18px; }
+  .file-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 8px; font-size: 0.85rem;
+  }
+  .file-row .fname { font-weight: 600; }
+  .file-row .fmeta { color: var(--text-dim); font-size: 0.78rem; }
+  .file-row .fstatus.ok { color: var(--accent2); }
+  .file-row .fstatus.err { color: var(--error); }
+
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(20px);
+    background: var(--accent2); color: #0a0a0a; padding: 10px 20px; border-radius: 10px;
+    font-weight: 600; font-size: 0.85rem; opacity: 0; pointer-events: none;
+    transition: opacity 0.25s, transform 0.25s; z-index: 200;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body data-theme="dark">
+
+<header>
+  <div class="header-text">
+    <h1>🐍 Minificador de Python</h1>
+    <p>Pega tu código, elimina espacios y comentarios innecesarios — sin tocar la lógica.</p>
+  </div>
+  <div class="header-controls">
+    <div class="icon-btn" id="btn-theme" title="Cambiar tema">🌙</div>
+  </div>
+</header>
+
+<div id="status">✓ Listo. Pega tu código y minifícalo (procesado 100% en tu navegador, sin servidor).</div>
+<div id="stats-bar" class="empty">Aún no hay estadísticas — minifica algo de código.</div>
+
+<div class="tabs">
+  <button class="tab-btn active" data-tab="single">📝 Un archivo</button>
+  <button class="tab-btn" data-tab="multi">🗂 Varios archivos (.zip)</button>
+</div>
+
+<div class="options-bar">
+  <label><input type="checkbox" id="opt-docstrings" /> Eliminar docstrings</label>
+  <label><input type="checkbox" id="opt-blanklines" checked /> Conservar espacio entre bloques</label>
+  <label><input type="checkbox" id="opt-groupimports" /> Agrupar imports al inicio</label>
+  <div class="font-ctl">
+    Tamaño de fuente:
+    <button id="font-minus">−</button>
+    <span id="font-size-label">13px</span>
+    <button id="font-plus">+</button>
+  </div>
+</div>
+
+<!-- ============ MODO: UN ARCHIVO ============ -->
+<div id="tab-single">
+  <div class="grid">
+    <div class="panel" id="panel-in">
+      <div class="drop-hint">Suelta tu archivo .py aquí</div>
+      <div class="panel-title">
+        <span class="label">📄 Código original</span>
+        <div class="right-meta">
+          <span class="count" id="count-in">0 car. · 0 líneas</span>
+          <button class="mini-icon-btn" id="fs-in" title="Pantalla completa">⛶</button>
+        </div>
+      </div>
+      <div class="code-box">
+        <div class="lineno-col" id="lineno-in">1</div>
+        <div class="code-area-wrap">
+          <pre class="highlight-layer" id="highlight-in" aria-hidden="true"> </pre>
+          <textarea id="input" spellcheck="false" placeholder="Pega aquí tu código Python, o arrastra un archivo .py..."></textarea>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-out">
+      <div class="panel-title">
+        <span class="label" id="output-label">⚡ Código minificado</span>
+        <div class="right-meta">
+          <span class="count" id="count-out">0 car. · 0 líneas</span>
+          <button class="mini-icon-btn" id="btn-diff-toggle" title="Ver diferencias">🔀</button>
+          <button class="mini-icon-btn" id="fs-out" title="Pantalla completa">⛶</button>
+        </div>
+      </div>
+      <div class="code-box">
+        <div class="lineno-col" id="lineno-out">·</div>
+        <div class="code-area-wrap">
+          <pre class="output empty" id="output">El resultado aparecerá aquí…</pre>
+          <pre class="diff-view" id="diff-view" style="display:none;"></pre>
+        </div>
+      </div>
+      <div class="error-box" id="error-box"></div>
+      <div class="success-box" id="success-box"></div>
+    </div>
+  </div>
+
+  <div class="actions">
+    <button id="btn-run">Minificar código <kbd style="margin-left:6px;">Ctrl+Enter</kbd></button>
+    <button id="btn-example">Cargar ejemplo</button>
+    <label id="btn-upload" class="btn-like" for="file-input">📂 Subir archivo .py</label>
+    <input type="file" id="file-input" accept=".py" style="display:none" />
+    <button id="btn-paste">📋 Pegar</button>
+    <button id="btn-validate">✓ Verificar salida</button>
+    <button id="btn-download">⬇ Descargar .min.py</button>
+    <button id="btn-copy">Copiar resultado</button>
+    <button id="btn-clear">Limpiar</button>
+  </div>
+  <div class="hint">Tu código se guarda en memoria mientras esta pestaña esté abierta (no se almacena en ningún servidor).</div>
+
+  <div class="history-panel">
+    <h3>🕘 Historial de esta sesión (últimas 5)</h3>
+    <div id="history-list"><div class="history-empty">Todavía no has minificado nada en esta sesión.</div></div>
+  </div>
+</div>
+
+<!-- ============ MODO: MULTI-ARCHIVO ============ -->
+<div id="tab-multi" style="display:none;">
+  <div class="panel" id="panel-multidrop" style="max-width:1200px; margin: 0 auto 18px; min-height:160px; align-items:center; justify-content:center; display:flex; cursor:pointer;">
+    <div class="drop-hint" style="display:flex; position:static; inset:auto; border:2px dashed var(--border); background:transparent; color:var(--text-dim);">
+      📂 Arrastra varios archivos .py aquí, o haz clic para seleccionarlos
+    </div>
+    <input type="file" id="multi-file-input" accept=".py" multiple style="display:none" />
+  </div>
+
+  <div class="file-list" id="multi-file-list"></div>
+
+  <div class="actions" id="multi-actions" style="display:none;">
+    <button id="btn-multi-minify">Minificar todos</button>
+    <button id="btn-multi-download">⬇ Descargar .zip</button>
+    <button id="btn-multi-clear">Limpiar lista</button>
+  </div>
+</div>
+
+<div class="toast" id="toast">Copiado al portapapeles ✓</div>
+
+<script>
+/* =========================================================================
+   MINIFICADOR DE PYTHON — Tokenizador propio en JavaScript
+   ========================================================================= */
+
+const PALABRAS_CLAVE = new Set(['False','None','True','and','as','assert','async','await',
+  'break','class','continue','def','del','elif','else','except','finally','for','from',
+  'global','if','import','in','is','lambda','nonlocal','not','or','pass','raise','return',
+  'try','while','with','yield','match','case']);
+
+const BUILTINS = new Set(['print','len','range','str','int','float','list','dict','set','tuple',
+  'bool','type','open','input','enumerate','zip','map','filter','sorted','sum','min','max',
+  'abs','round','isinstance','super','self','object','Exception']);
+
+function esEspacioOTab(c) { return c === ' ' || c === '\t'; }
+function esLetraODigitoOGuion(c) { return /[A-Za-z0-9_]/.test(c) || (c.charCodeAt(0) > 127); }
+function esInicioString(c) { return c === '"' || c === "'"; }
+
+function tokenizarLineaLogica(linea) {
+  const tokens = [];
+  let i = 0;
+  const n = linea.length;
+  while (i < n) {
+    const c = linea[i];
+    if (c === '#') { tokens.push({ tipo: 'COMMENT', texto: linea.slice(i) }); break; }
+    if (esEspacioOTab(c)) { i++; continue; }
+    if (esInicioString(c) || (esLetraODigitoOGuion(c) && /^(f|r|b|u|fr|rf|rb|br|fb|bf)$/i.test(detectarPrefijo(linea, i)))) {
+      const resultado = leerStringCompleto(linea, i);
+      if (resultado) { tokens.push({ tipo: 'STRING', texto: resultado.texto }); i = resultado.fin; continue; }
+    }
+    if (esLetraODigitoOGuion(c)) {
+      let j = i;
+      while (j < n && esLetraODigitoOGuion(linea[j])) j++;
+      let esNumero = /^[0-9.]/.test(c);
+      if (esNumero) {
+        let k = j;
+        while (k < n && /[0-9a-fA-F_.eExXoObB+\-]/.test(linea[k])) {
+          if ((linea[k] === '+' || linea[k] === '-')) {
+            const prev = linea[k-1];
+            if (!(prev === 'e' || prev === 'E')) break;
+          }
+          k++;
+        }
+        j = Math.max(j, k);
+      }
+      const texto = linea.slice(i, j);
+      tokens.push({ tipo: esNumero ? 'NUMBER' : 'NAME', texto });
+      i = j;
+      continue;
+    }
+    const tresChars = linea.slice(i, i + 3);
+    const dosChars = linea.slice(i, i + 2);
+    const OPERADORES_3 = ['**=', '//=', '>>=', '<<=', '...', '!=='];
+    const OPERADORES_2 = ['**', '//', '>>', '<<', '<=', '>=', '==', '!=',
+                           '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '->', ':=', '@='];
+    if (OPERADORES_3.includes(tresChars)) { tokens.push({ tipo: 'OTHER', texto: tresChars }); i += 3; continue; }
+    if (OPERADORES_2.includes(dosChars)) { tokens.push({ tipo: 'OTHER', texto: dosChars }); i += 2; continue; }
+    tokens.push({ tipo: 'OTHER', texto: c });
+    i++;
+  }
+  return tokens;
+}
+
+function detectarPrefijo(linea, i) {
+  let j = i;
+  while (j < linea.length && /[A-Za-z]/.test(linea[j]) && (j - i) < 2) j++;
+  if (j < linea.length && esInicioString(linea[j])) return linea.slice(i, j);
+  return '';
+}
+
+function leerStringCompleto(linea, inicio) {
+  let i = inicio;
+  let prefijo = '';
+  while (i < linea.length && /[A-Za-z]/.test(linea[i]) && !esInicioString(linea[i])) {
+    prefijo += linea[i]; i++;
+    if (prefijo.length > 2) return null;
+  }
+  if (i >= linea.length || !esInicioString(linea[i])) return null;
+  const comilla = linea[i];
+  const esTriple = linea.slice(i, i + 3) === comilla.repeat(3);
+  const delimitador = esTriple ? comilla.repeat(3) : comilla;
+  let j = i + delimitador.length;
+  const esRaw = /r/i.test(prefijo);
+  while (j < linea.length) {
+    if (!esRaw && linea[j] === '\\') { j += 2; continue; }
+    if (linea.slice(j, j + delimitador.length) === delimitador) { j += delimitador.length; return { texto: linea.slice(inicio, j), fin: j }; }
+    j++;
+  }
+  return { texto: linea.slice(inicio, linea.length), fin: linea.length };
+}
+
+function esContinuacionImplicitaAbierta(linea) {
+  const tokens = tokenizarLineaLogica(linea);
+  let balance = 0;
+  for (const t of tokens) {
+    if (t.tipo !== 'OTHER') continue;
+    if ('([{'.includes(t.texto)) balance++;
+    if (')]}'.includes(t.texto)) balance--;
+  }
+  return balance;
+}
+
+function decidirSiNecesitaEspacio(textoPrevio, textoActual) {
+  if (!textoPrevio || !textoActual) return false;
+  const ultimoPrevio = textoPrevio[textoPrevio.length - 1];
+  const primeroActual = textoActual[0];
+  if (/^[0-9]/.test(textoPrevio) && primeroActual === '.') return true;
+  return esLetraODigitoOGuion(ultimoPrevio) && esLetraODigitoOGuion(primeroActual);
+}
+
+function esLineaSoloDocstring(textoCompleto) {
+  const tokens = tokenizarLineaLogica(textoCompleto).filter(t => t.tipo !== 'COMMENT');
+  return tokens.length === 1 && tokens[0].tipo === 'STRING' && /^([a-zA-Z]{0,2})("""|''')/.test(tokens[0].texto);
+}
+
+function piezaEsImport(textoSinIndentacion) {
+  return /^(import|from)\b/.test(textoSinIndentacion.trim());
+}
+
+function minificarPython(codigoFuente, opciones) {
+  const eliminarDocstrings = !!opciones.eliminarDocstrings;
+  const conservarEspacioEntreBloques = !!opciones.conservarEspacioEntreBloques;
+  const agruparImports = !!opciones.agruparImports;
+  const lineasOriginales = codigoFuente.split('\n');
+
+  // ---- Paso 1: descomponer el código en "líneas lógicas" con su indentación ----
+  const lineasLogicas = []; // { texto, indentacion }
+  let balanceParentesis = 0;
+  let bufferLineaLogica = '';
+  let indentacionDeEstaLineaLogica = null;
+  let dentroDeContinuacionConBarra = false;
+
+  function registrarLineaLogica(textoCompleto, indentacion) {
+    if (eliminarDocstrings && esLineaSoloDocstring(textoCompleto)) return;
+    const tokens = tokenizarLineaLogica(textoCompleto).filter(t => t.tipo !== 'COMMENT');
+    if (tokens.length === 0) return;
+    lineasLogicas.push({ texto: textoCompleto, indentacion, tokens });
+  }
+
+  for (let idx = 0; idx < lineasOriginales.length; idx++) {
+    const lineaOriginal = lineasOriginales[idx];
+    if (balanceParentesis === 0 && !dentroDeContinuacionConBarra) {
+      const match = lineaOriginal.match(/^[ \t]*/);
+      indentacionDeEstaLineaLogica = match ? match[0] : '';
+      bufferLineaLogica = lineaOriginal.slice(indentacionDeEstaLineaLogica.length);
+    } else {
+      bufferLineaLogica += ' ' + lineaOriginal.trim();
+    }
+    const tokensRevision = tokenizarLineaLogica(bufferLineaLogica);
+    const ultimoToken = tokensRevision[tokensRevision.length - 1];
+    dentroDeContinuacionConBarra = false;
+    if (lineaOriginal.replace(/\s+$/,'').endsWith('\\') &&
+        !(ultimoToken && ultimoToken.tipo === 'STRING' && ultimoToken.texto.endsWith('\\'))) {
+      bufferLineaLogica = bufferLineaLogica.replace(/\\\s*$/, '');
+      dentroDeContinuacionConBarra = true;
+    }
+    balanceParentesis += esContinuacionImplicitaAbierta(lineaOriginal);
+    if (balanceParentesis < 0) balanceParentesis = 0;
+    if (balanceParentesis === 0 && !dentroDeContinuacionConBarra) {
+      registrarLineaLogica(bufferLineaLogica, indentacionDeEstaLineaLogica);
+      bufferLineaLogica = '';
+    }
+  }
+  if (bufferLineaLogica.trim()) registrarLineaLogica(bufferLineaLogica, indentacionDeEstaLineaLogica || '');
+
+  // ---- Paso 2 (opcional): mover imports de nivel 0 al inicio del archivo ----
+  let lineasOrdenadas = lineasLogicas;
+  if (agruparImports) {
+    const importsNivel0 = [];
+    const resto = [];
+    for (const l of lineasLogicas) {
+      if (l.indentacion.length === 0 && piezaEsImport(l.texto)) importsNivel0.push(l);
+      else resto.push(l);
+    }
+    if (importsNivel0.length > 0) {
+      lineasOrdenadas = [...importsNivel0, ...resto];
+    }
+  }
+
+  // ---- Paso 3: renderizar a texto final, con espaciado entre bloques ----
+  const resultado = [];
+  let indentacionPrevia = null;
+  let primeraLineaLogicaProcesada = false;
+  let bloqueAnteriorEraImport = false;
+
+  function piezaEsDefOClass(texto) { return /^(def|class|async\s+def)\b/.test(texto.trim()); }
+
+  for (const l of lineasOrdenadas) {
+    const esImportActual = l.indentacion.length === 0 && piezaEsImport(l.texto);
+
+    if (primeraLineaLogicaProcesada && conservarEspacioEntreBloques) {
+      const bajoANivelCero = indentacionPrevia !== null && indentacionPrevia.length > 0 && l.indentacion.length === 0;
+      const esNuevaDefOClass = piezaEsDefOClass(l.texto) && l.indentacion.length === (indentacionPrevia ? indentacionPrevia.length : 0);
+      const finDelBloqueDeImports = bloqueAnteriorEraImport && !esImportActual && l.indentacion.length === 0;
+      if (bajoANivelCero || esNuevaDefOClass || finDelBloqueDeImports) {
+        resultado.push('');
+      }
+    }
+
+    let piezaSalida = l.indentacion;
+    let textoPrevio = '';
+    for (const t of l.tokens) {
+      if (textoPrevio && decidirSiNecesitaEspacio(textoPrevio, t.texto)) piezaSalida += ' ';
+      piezaSalida += t.texto;
+      textoPrevio = t.texto;
+    }
+    resultado.push(piezaSalida);
+
+    indentacionPrevia = l.indentacion;
+    primeraLineaLogicaProcesada = true;
+    bloqueAnteriorEraImport = esImportActual;
+  }
+
+  return resultado.join('\n') + (resultado.length ? '\n' : '');
+}
+
+function contarBalance(codigo) {
+  let balance = 0;
+  for (const linea of codigo.split('\n')) {
+    const tokens = tokenizarLineaLogica(linea).filter(t => t.tipo !== 'COMMENT');
+    for (const t of tokens) {
+      if (t.tipo !== 'OTHER') continue;
+      if ('([{'.includes(t.texto)) balance++;
+      if (')]}'.includes(t.texto)) balance--;
+    }
+  }
+  return balance;
+}
+
+function validarSintaxisBasica(codigo) {
+  const balance = contarBalance(codigo);
+  if (balance !== 0) throw new Error('Paréntesis, corchetes o llaves sin balancear (diferencia: ' + balance + ').');
+}
+
+// Extrae un "esqueleto" comparable de tokens (sin espacios/comentarios) para
+// verificar que la salida minificada es equivalente en contenido al original.
+function extraerEsqueletoDeTokens(codigo) {
+  const piezas = [];
+  for (const linea of codigo.split('\n')) {
+    const tokens = tokenizarLineaLogica(linea).filter(t => t.tipo !== 'COMMENT');
+    for (const t of tokens) piezas.push(t.texto);
+  }
+  return piezas;
+}
+
+function validarEquivalencia(original, minificado) {
+  validarSintaxisBasica(minificado);
+  const esqOriginal = extraerEsqueletoDeTokens(original);
+  const esqMinificado = extraerEsqueletoDeTokens(minificado);
+  if (esqOriginal.length !== esqMinificado.length) {
+    throw new Error('El número de tokens no coincide (' + esqOriginal.length + ' vs ' + esqMinificado.length + '). Es posible que algo se haya perdido.');
+  }
+  for (let i = 0; i < esqOriginal.length; i++) {
+    if (esqOriginal[i] !== esqMinificado[i]) {
+      throw new Error('Los tokens difieren en la posición ' + i + ': "' + esqOriginal[i] + '" vs "' + esqMinificado[i] + '".');
+    }
+  }
+  return esqOriginal.length;
+}
+
+/* ====================== Resaltado de sintaxis ====================== */
+function escapeHtml(s) { return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+
+function resaltarLinea(linea) {
+  let i = 0;
+  const n = linea.length;
+  let out = '';
+  while (i < n) {
+    const c = linea[i];
+    if (c === '#') { out += '<span class="tok-com">' + escapeHtml(linea.slice(i)) + '</span>'; break; }
+    if (esEspacioOTab(c)) { out += c; i++; continue; }
+    if (esInicioString(c) || (esLetraODigitoOGuion(c) && /^(f|r|b|u|fr|rf|rb|br|fb|bf)$/i.test(detectarPrefijo(linea, i)))) {
+      const r = leerStringCompleto(linea, i);
+      if (r) { out += '<span class="tok-str">' + escapeHtml(r.texto) + '</span>'; i = r.fin; continue; }
+    }
+    if (esLetraODigitoOGuion(c)) {
+      let j = i;
+      while (j < n && esLetraODigitoOGuion(linea[j])) j++;
+      let esNumero = /^[0-9.]/.test(c);
+      if (esNumero) {
+        let k = j;
+        while (k < n && /[0-9a-fA-F_.eExXoObB+\-]/.test(linea[k])) {
+          if ((linea[k] === '+' || linea[k] === '-')) { const prev = linea[k-1]; if (!(prev === 'e' || prev === 'E')) break; }
+          k++;
+        }
+        j = Math.max(j, k);
+      }
+      const texto = linea.slice(i, j);
+      let clase = '';
+      if (esNumero) clase = 'tok-num';
+      else if (PALABRAS_CLAVE.has(texto)) clase = 'tok-kw';
+      else if (BUILTINS.has(texto)) clase = 'tok-builtin';
+      out += clase ? '<span class="' + clase + '">' + escapeHtml(texto) + '</span>' : escapeHtml(texto);
+      i = j;
+      continue;
+    }
+    out += escapeHtml(c);
+    i++;
+  }
+  return out || ' ';
+}
+
+/* ====================== Diff simple por líneas (LCS) ====================== */
+function calcularDiffLineas(textoA, textoB) {
+  const a = textoA.split('\n');
+  const b = textoB.split('\n');
+  const m = a.length, n = b.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i+1][j+1] + 1 : Math.max(dp[i+1][j], dp[i][j+1]);
+    }
+  }
+  const out = [];
+  let i = 0, j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) { out.push({ tipo: 'igual', texto: a[i] }); i++; j++; }
+    else if (dp[i+1][j] >= dp[i][j+1]) { out.push({ tipo: 'removed', texto: a[i] }); i++; }
+    else { out.push({ tipo: 'added', texto: b[j] }); j++; }
+  }
+  while (i < m) { out.push({ tipo: 'removed', texto: a[i] }); i++; }
+  while (j < n) { out.push({ tipo: 'added', texto: b[j] }); j++; }
+  return out;
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  return (bytes / 1024).toFixed(2) + ' KB';
+}
+
+/* ============================== Estado/Interfaz: modo único ============================== */
+
+const EJEMPLO = `import math   # módulo matemático
+
+def area_circulo(radio):
+    """Calcula el área de un círculo dado su radio."""
+    pi = 3.14159          # aproximación de pi
+    return pi * radio ** 2   # fórmula del área
+
+mensaje = "El símbolo # no es un comentario aquí"
+for i in range(3):
+    if i % 2 == 0:
+        print( i , "es par" , mensaje )
+`;
+
+const inputEl = document.getElementById('input');
+const highlightInEl = document.getElementById('highlight-in');
+const linenoInEl = document.getElementById('lineno-in');
+const linenoOutEl = document.getElementById('lineno-out');
+const outputEl = document.getElementById('output');
+const diffViewEl = document.getElementById('diff-view');
+const errorBox = document.getElementById('error-box');
+const successBox = document.getElementById('success-box');
+const btnRun = document.getElementById('btn-run');
+const countIn = document.getElementById('count-in');
+const countOut = document.getElementById('count-out');
+const statsBar = document.getElementById('stats-bar');
+const toast = document.getElementById('toast');
+const optDocstrings = document.getElementById('opt-docstrings');
+const optBlankLines = document.getElementById('opt-blanklines');
+const optGroupImports = document.getElementById('opt-groupimports');
+const btnTheme = document.getElementById('btn-theme');
+const panelIn = document.getElementById('panel-in');
+const panelOut = document.getElementById('panel-out');
+const historyListEl = document.getElementById('history-list');
+
+let nombreArchivoActual = 'codigo';
+let mostrandoDiff = false;
+let historial = []; // { nombre, original, minificado, pct, fecha }
+
+function showToast(msg) {
+  toast.textContent = msg;
+  toast.classList.add('show');
+  setTimeout(() => toast.classList.remove('show'), 1800);
+}
+
+function actualizarNumerosDeLinea(el, texto) {
+  const n = texto.length ? texto.split('\n').length : 1;
+  let nums = '';
+  for (let i = 1; i <= n; i++) nums += i + '\n';
+  el.textContent = nums.trimEnd() || '1';
+}
+
+function actualizarResaltado() {
+  const texto = inputEl.value;
+  const lineas = texto.split('\n');
+  highlightInEl.innerHTML = lineas.map(resaltarLinea).join('\n') + (texto.endsWith('\n') ? ' ' : '');
+  actualizarNumerosDeLinea(linenoInEl, texto);
+}
+
+function updateCounts() {
+  const txtIn = inputEl.value;
+  const lineasIn = txtIn ? txtIn.split('\n').length : 0;
+  const bytesIn = new Blob([txtIn]).size;
+  countIn.textContent = txtIn.length + ' car. · ' + lineasIn + ' líneas · ' + formatBytes(bytesIn);
+
+  const vacio = outputEl.classList.contains('empty');
+  const txtOut = vacio ? '' : outputEl.textContent;
+  const lineasOut = txtOut ? txtOut.split('\n').filter((_,idx,arr)=> !(idx===arr.length-1 && arr[arr.length-1]==='')).length : 0;
+  const bytesOut = new Blob([txtOut]).size;
+  countOut.textContent = txtOut.length + ' car. · ' + lineasOut + ' líneas · ' + formatBytes(bytesOut);
+
+  if (!vacio && txtIn.length > 0) {
+    const reduccionCar = txtIn.length - txtOut.length;
+    const pct = txtIn.length > 0 ? ((reduccionCar / txtIn.length) * 100).toFixed(1) : '0.0';
+    const reduccionBytes = bytesIn - bytesOut;
+    statsBar.classList.remove('empty');
+    statsBar.innerHTML = `Reducción: <span class="pct">${pct}%</span> · ${txtIn.length}→${txtOut.length} car. · ${formatBytes(bytesIn)}→${formatBytes(bytesOut)} (ahorraste ${formatBytes(Math.max(reduccionBytes,0))}) · ${lineasIn}→${lineasOut} líneas`;
+  } else {
+    statsBar.classList.add('empty');
+    statsBar.textContent = 'Aún no hay estadísticas — minifica algo de código.';
+  }
+  actualizarNumerosDeLinea(linenoOutEl, vacio ? '' : txtOut);
+  if (vacio) linenoOutEl.textContent = '·';
+}
+
+function renderHistorial() {
+  if (historial.length === 0) {
+    historyListEl.innerHTML = '<div class="history-empty">Todavía no has minificado nada en esta sesión.</div>';
+    return;
+  }
+  historyListEl.innerHTML = historial.map((h, idx) => `
+    <div class="history-item">
+      <span>📄 <strong>${h.nombre}</strong> <span class="meta">— ${h.pct}% reducción · ${h.fecha}</span></span>
+      <button data-idx="${idx}" class="btn-restore">Restaurar</button>
+    </div>
+  `).join('');
+  historyListEl.querySelectorAll('.btn-restore').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const h = historial[parseInt(btn.dataset.idx)];
+      inputEl.value = h.original;
+      nombreArchivoActual = h.nombre.replace(/\.py$/i,'');
+      actualizarResaltado();
+      ejecutarMinificacion();
+      showToast('Restaurado desde el historial ✓');
+    });
+  });
+}
+
+function agregarAlHistorial(nombre, original, minificado, pct) {
+  const fecha = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+  historial.unshift({ nombre, original, minificado, pct, fecha });
+  if (historial.length > 5) historial.pop();
+  renderHistorial();
+}
+
+function ejecutarMinificacion() {
+  const codigo = inputEl.value;
+  errorBox.classList.remove('show');
+  successBox.classList.remove('show');
+  errorBox.textContent = '';
+  if (mostrandoDiff) toggleDiff(false);
+
+  if (!codigo.trim()) {
+    outputEl.textContent = 'Escribe o pega algo de código primero…';
+    outputEl.classList.add('empty');
+    updateCounts();
+    return;
+  }
+  try {
+    validarSintaxisBasica(codigo);
+    const resultado = minificarPython(codigo, {
+      eliminarDocstrings: optDocstrings.checked,
+      conservarEspacioEntreBloques: optBlankLines.checked,
+      agruparImports: optGroupImports.checked
+    });
+    outputEl.textContent = resultado;
+    outputEl.classList.remove('empty');
+
+    const pct = codigo.length > 0 ? (((codigo.length - resultado.length) / codigo.length) * 100).toFixed(1) : '0.0';
+    agregarAlHistorial((nombreArchivoActual || 'código') + '.py', codigo, resultado, pct);
+  } catch (e) {
+    errorBox.textContent = '⚠ No se pudo minificar (revisa la sintaxis):\n\n' + e.message;
+    errorBox.classList.add('show');
+    outputEl.textContent = 'No se generó resultado debido a un error.';
+    outputEl.classList.add('empty');
+  }
+  updateCounts();
+}
+
+function toggleDiff(forzar) {
+  mostrandoDiff = typeof forzar === 'boolean' ? forzar : !mostrandoDiff;
+  if (mostrandoDiff) {
+    if (outputEl.classList.contains('empty')) { showToast('Primero minifica algún código'); mostrandoDiff = false; return; }
+    const diffs = calcularDiffLineas(inputEl.value, outputEl.textContent);
+    diffViewEl.innerHTML = diffs.map(d => {
+      if (d.tipo === 'igual') return '<span class="diff-line">' + escapeHtml(d.texto || ' ') + '</span>';
+      const clase = d.tipo === 'removed' ? 'removed' : 'added';
+      const signo = d.tipo === 'removed' ? '− ' : '+ ';
+      return '<span class="diff-line ' + clase + '">' + signo + escapeHtml(d.texto || ' ') + '</span>';
+    }).join('\n');
+    outputEl.style.display = 'none';
+    diffViewEl.style.display = 'block';
+  } else {
+    outputEl.style.display = '';
+    diffViewEl.style.display = 'none';
+  }
+}
+
+document.getElementById('btn-diff-toggle').addEventListener('click', () => toggleDiff());
+
+document.getElementById('btn-validate').addEventListener('click', () => {
+  errorBox.classList.remove('show');
+  successBox.classList.remove('show');
+  if (outputEl.classList.contains('empty')) { showToast('Primero minifica algún código'); return; }
+  try {
+    const totalTokens = validarEquivalencia(inputEl.value, outputEl.textContent);
+    successBox.textContent = '✓ Verificado: el código minificado tiene exactamente los mismos ' + totalTokens + ' tokens que el original, en el mismo orden. No se perdió ni alteró nada.';
+    successBox.classList.add('show');
+  } catch (e) {
+    errorBox.textContent = '⚠ La verificación encontró un problema:\n\n' + e.message;
+    errorBox.classList.add('show');
+  }
+});
+
+document.getElementById('btn-example').addEventListener('click', () => {
+  inputEl.value = EJEMPLO;
+  nombreArchivoActual = 'ejemplo';
+  actualizarResaltado();
+  updateCounts();
+});
+
+function cargarArchivoEnPanelUnico(file) {
+  if (!file.name.toLowerCase().endsWith('.py')) { showToast('Por favor selecciona un archivo .py'); return; }
+  nombreArchivoActual = file.name.replace(/\.py$/i, '');
+  const lector = new FileReader();
+  lector.onload = (ev) => {
+    inputEl.value = ev.target.result;
+    actualizarResaltado();
+    updateCounts();
+    showToast('Archivo "' + file.name + '" cargado ✓');
+  };
+  lector.onerror = () => showToast('No se pudo leer el archivo');
+  lector.readAsText(file, 'utf-8');
+}
+
+document.getElementById('file-input').addEventListener('change', (e) => {
+  const archivo = e.target.files[0];
+  if (archivo) cargarArchivoEnPanelUnico(archivo);
+  e.target.value = '';
+});
+
+['dragenter','dragover'].forEach(evt => panelIn.addEventListener(evt, (e) => { e.preventDefault(); panelIn.classList.add('dragover'); }));
+['dragleave','drop'].forEach(evt => panelIn.addEventListener(evt, (e) => { e.preventDefault(); panelIn.classList.remove('dragover'); }));
+panelIn.addEventListener('drop', (e) => {
+  const file = e.dataTransfer.files[0];
+  if (file) cargarArchivoEnPanelUnico(file);
+});
+
+document.getElementById('btn-paste').addEventListener('click', async () => {
+  try {
+    const texto = await navigator.clipboard.readText();
+    inputEl.value = texto;
+    actualizarResaltado();
+    updateCounts();
+    showToast('Pegado desde el portapapeles ✓');
+  } catch (e) { showToast('No se pudo leer el portapapeles'); }
+});
+
+document.getElementById('btn-download').addEventListener('click', () => {
+  if (outputEl.classList.contains('empty')) { showToast('Primero minifica algún código'); return; }
+  const blob = new Blob([outputEl.textContent], { type: 'text/x-python;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nombreArchivoActual + '.min.py';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast('Descargando ' + nombreArchivoActual + '.min.py ✓');
+});
+
+document.getElementById('btn-clear').addEventListener('click', () => {
+  inputEl.value = '';
+  actualizarResaltado();
+  outputEl.textContent = 'El resultado aparecerá aquí…';
+  outputEl.classList.add('empty');
+  errorBox.classList.remove('show');
+  successBox.classList.remove('show');
+  if (mostrandoDiff) toggleDiff(false);
+  updateCounts();
+});
+
+document.getElementById('btn-copy').addEventListener('click', () => {
+  if (outputEl.classList.contains('empty')) { showToast('No hay nada que copiar todavía'); return; }
+  navigator.clipboard.writeText(outputEl.textContent).then(() => showToast('Copiado al portapapeles ✓'));
+});
+
+btnRun.addEventListener('click', ejecutarMinificacion);
+inputEl.addEventListener('input', () => { actualizarResaltado(); updateCounts(); });
+inputEl.addEventListener('scroll', () => {
+  highlightInEl.style.transform = `translate(${-inputEl.scrollLeft}px, ${-inputEl.scrollTop}px)`;
+  linenoInEl.scrollTop = inputEl.scrollTop;
+});
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); ejecutarMinificacion(); }
+});
+
+btnTheme.addEventListener('click', () => {
+  const body = document.body;
+  const nuevo = body.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+  body.setAttribute('data-theme', nuevo);
+  btnTheme.textContent = nuevo === 'dark' ? '🌙' : '☀️';
+});
+
+optDocstrings.addEventListener('change', () => { if (!outputEl.classList.contains('empty')) ejecutarMinificacion(); });
+optBlankLines.addEventListener('change', () => { if (!outputEl.classList.contains('empty')) ejecutarMinificacion(); });
+optGroupImports.addEventListener('change', () => { if (!outputEl.classList.contains('empty')) ejecutarMinificacion(); });
+
+/* ---- Tamaño de fuente ---- */
+let fontSize = 13;
+function aplicarFontSize() {
+  document.documentElement.style.setProperty('--code-fs', fontSize + 'px');
+  document.getElementById('font-size-label').textContent = fontSize + 'px';
+}
+document.getElementById('font-plus').addEventListener('click', () => { fontSize = Math.min(fontSize + 1, 22); aplicarFontSize(); });
+document.getElementById('font-minus').addEventListener('click', () => { fontSize = Math.max(fontSize - 1, 10); aplicarFontSize(); });
+
+/* ---- Pantalla completa ---- */
+document.getElementById('fs-in').addEventListener('click', () => {
+  panelIn.classList.toggle('fullscreen');
+  document.getElementById('fs-in').textContent = panelIn.classList.contains('fullscreen') ? '✕' : '⛶';
+});
+document.getElementById('fs-out').addEventListener('click', () => {
+  panelOut.classList.toggle('fullscreen');
+  document.getElementById('fs-out').textContent = panelOut.classList.contains('fullscreen') ? '✕' : '⛶';
+});
+
+/* ---- Tabs ---- */
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const tab = btn.dataset.tab;
+    document.getElementById('tab-single').style.display = tab === 'single' ? 'block' : 'none';
+    document.getElementById('tab-multi').style.display = tab === 'multi' ? 'block' : 'none';
+  });
+});
+
+/* ============================== Modo multi-archivo ============================== */
+
+let archivosMulti = []; // { nombre, contenido, minificado, error, bytesOriginal, bytesMin }
+
+const panelMultiDrop = document.getElementById('panel-multidrop');
+const multiFileInput = document.getElementById('multi-file-input');
+const multiFileListEl = document.getElementById('multi-file-list');
+const multiActionsEl = document.getElementById('multi-actions');
+
+function renderMultiList() {
+  if (archivosMulti.length === 0) {
+    multiFileListEl.innerHTML = '';
+    multiActionsEl.style.display = 'none';
+    return;
+  }
+  multiActionsEl.style.display = 'flex';
+  multiFileListEl.innerHTML = archivosMulti.map((f, idx) => {
+    let statusHtml = '<span class="fmeta">Pendiente de minificar</span>';
+    if (f.error) statusHtml = '<span class="fstatus err">⚠ ' + escapeHtml(f.error) + '</span>';
+    else if (f.minificado != null) {
+      const pct = ((1 - f.minificado.length / f.contenido.length) * 100).toFixed(1);
+      statusHtml = '<span class="fstatus ok">✓ -' + pct + '% · ' + formatBytes(new Blob([f.minificado]).size) + '</span>';
+    }
+    return `<div class="file-row">
+      <span class="fname">📄 ${escapeHtml(f.nombre)}</span>
+      <span class="fmeta">${formatBytes(new Blob([f.contenido]).size)}</span>
+      ${statusHtml}
+    </div>`;
+  }).join('');
+}
+
+function agregarArchivosMulti(fileList) {
+  const archivosValidos = Array.from(fileList).filter(f => f.name.toLowerCase().endsWith('.py'));
+  if (archivosValidos.length === 0) { showToast('Selecciona archivos .py'); return; }
+  let pendientes = archivosValidos.length;
+  archivosValidos.forEach(file => {
+    const lector = new FileReader();
+    lector.onload = (ev) => {
+      archivosMulti.push({ nombre: file.name, contenido: ev.target.result, minificado: null, error: null });
+      pendientes--;
+      if (pendientes === 0) { renderMultiList(); showToast(archivosValidos.length + ' archivo(s) cargado(s) ✓'); }
+    };
+    lector.readAsText(file, 'utf-8');
+  });
+}
+
+panelMultiDrop.addEventListener('click', () => multiFileInput.click());
+multiFileInput.addEventListener('change', (e) => { agregarArchivosMulti(e.target.files); e.target.value = ''; });
+
+['dragenter','dragover'].forEach(evt => panelMultiDrop.addEventListener(evt, (e) => { e.preventDefault(); panelMultiDrop.classList.add('dragover'); }));
+['dragleave','drop'].forEach(evt => panelMultiDrop.addEventListener(evt, (e) => { e.preventDefault(); panelMultiDrop.classList.remove('dragover'); }));
+panelMultiDrop.addEventListener('drop', (e) => { if (e.dataTransfer.files.length) agregarArchivosMulti(e.dataTransfer.files); });
+
+document.getElementById('btn-multi-minify').addEventListener('click', () => {
+  archivosMulti.forEach(f => {
+    try {
+      validarSintaxisBasica(f.contenido);
+      f.minificado = minificarPython(f.contenido, {
+        eliminarDocstrings: optDocstrings.checked,
+        conservarEspacioEntreBloques: optBlankLines.checked,
+        agruparImports: optGroupImports.checked
+      });
+      f.error = null;
+    } catch (e) {
+      f.error = e.message;
+      f.minificado = null;
+    }
+  });
+  renderMultiList();
+  showToast('Minificación completada ✓');
+});
+
+document.getElementById('btn-multi-download').addEventListener('click', async () => {
+  const exitosos = archivosMulti.filter(f => f.minificado != null);
+  if (exitosos.length === 0) { showToast('Minifica los archivos primero (o todos tienen errores)'); return; }
+  if (typeof JSZip === 'undefined') { showToast('No se pudo cargar el compresor .zip'); return; }
+  const zip = new JSZip();
+  exitosos.forEach(f => {
+    const nombreSalida = f.nombre.replace(/\.py$/i, '') + '.min.py';
+    zip.file(nombreSalida, f.minificado);
+  });
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'python_minificado.zip';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  showToast('Descargando python_minificado.zip ✓');
+});
+
+document.getElementById('btn-multi-clear').addEventListener('click', () => {
+  archivosMulti = [];
+  renderMultiList();
+});
+
+/* ---- Init ---- */
+actualizarResaltado();
+updateCounts();
+aplicarFontSize();
+</script>
+</body>
+</html>
